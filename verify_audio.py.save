@@ -1,0 +1,27 @@
+import whisper
+from TTS.api import TTS
+
+# --- Test Whisper (Speech-to-Text) ---
+print("Loading Whisper model...")
+model = whisper.load_model("base")
+print("Whisper model loaded!")
+
+# Small test: transcribe a sample file (replace with your .mp3 or .wav)
+# For now we’ll just check the model object
+print("Whisper is ready to transcribe audio.")
+
+# --- Test Coqui TTS (Text-to-Speech) ---
+print("Loading Coqui TTS model...")
+tts = TTS(model_name="tts_models/en/ljspeech/tacotron2-DDC", 
+progress_bar=False, gpu=False)
+print("TTS model loaded!")
+
+# Generate a test clip
+tts.tts_to_file(text="Hello! Your AI Call Bot setup is working.", 
+file_path="test_tts.wav")
+print("TTS audio saved as test_tts.wav")
+
+^X
+X
+Exit
+

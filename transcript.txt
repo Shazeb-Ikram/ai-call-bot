@@ -1,0 +1,3 @@
+2025-08-27T17:10:59.496644 | Bot: Hello, this is AI Call Bot. How are you today?
+2025-08-27T17:12:01.132604 | User: Hello? Hello? Oh, hello, I didn't know you were there. Neither did I. Okay, I thought, you know, I heard of Deep. This is Dianeavait New Jersey. And I'm Sheila in Texas, originally from Chicago. Oh, I'm originally from Chicago also. I'm in New Jersey now, though. Well, there isn't that much difference. At least, you know, they all call me a Yankee down here, so what kind of thing? Oh, I don't hear that in New Jersey now.
+2025-08-27T17:12:09.053284 | Bot: Ending simulation after max turns. Goodbye!

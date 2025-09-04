@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""
+phase_g_ui.py - Gradio UI (live mode): uses sheets_helper + phase_c_state when available,
+falls back to mock data if credentials / sheet not configured.
+Run: python3 phase_g_ui.py
+"""
+
+import gradio as gr
+import os
+import time
+
+# CONFIG: adjust if your creds filename or sheet name differs
+USE_SHEETS = True
+CREDS_PATH = "creds/ai-call-bot-470117-8bc768368343.json"
+SHEET_NAME = "AI_Call_Bot_Master"
+ID_COLUMN = "lead_id"
+
+# Mock fallback leads (used if Sheets not configured)
+mock_leads = [
+    {"lead_id": 1, "name": "Ali",    "phone": "123456789", "status": "NEW",       "agent": "Sirjeel"},
+    {"lead_id": 2, "name": "Sara",   "phone": "987654321", "status": "FOLLOW_UP", "agent": "Ayesha"},
+    {"lead_id": 3, "name": "Kamran", "phone": "555666777", "status": "NEW",       "agent": None},
+]
+
+transcript_log = []
+
+# Try import of live helpers
+SHEETS_AVAILABLE = False
+try:
+    import sheets_helper
+    import phase_c_state
+    SHEETS_AVAILABLE = True
+except Exception as e:
+    # Not fatal; we will use mock data
+    SHEETS_AVAILABLE = False
+    # Optionally log this locally
+    transcript_log.append(f"System: Sheets helper not available: {e}")
+
+def _fetch_leads_from_source():
+    if USE_SHEETS and SHEETS_AVAILABLE and os.path.exists(CREDS_PATH):
+        try:
+            rows = sheets_helper.get_all_leads(SHEET_NAME, CREDS_PATH)
+            return rows
+        except Exception as e:
+            transcript_log.append(f"System: Failed to fetch leads from sheet: {e}")
+            return mock_leads
+    else:
+        return mock_leads
+
+def get_leads(agent_filter: str = "", status_filter: str = "") -> str:
+    agent_filter = (agent_filter or "").strip().lower()
+    status_filter = (status_filter or "").strip().upper()
+    rows = _fetch_leads_from_source()
+    filtered = rows
+    if agent_filter:
+        filtered = [r for r in filtered if (r.get("agent") or "").strip().lower() == agent_filter]
+    if status_filter:
+        filtered = [r for r in filtered if (r.get("status") or "").strip().upper() == status_filter]
+    if not filtered:
+        return "No leads found."
+    lines = []
+    for l in filtered:
+        lines.append(f"{l.get('lead_id')} | {l.get('name')} | {l.get('phone','-')} | agent:{l.get('agent','-')} | {l.get('status')}")
+    return "\n".join(lines)
+
+def _update_status_live(lead_id: str, new_status: str):
+    # try to use Phase C rules + sheets_helper
+    if not (USE_SHEETS and SHEETS_AVAILABLE and os.path.exists(CREDS_PATH)):
+        return False, "Sheets not configured (falling back to mock)."
+    # reload leads and find current
+    rows = sheets_helper.get_all_leads(SHEET_NAME, CREDS_PATH)
+    lead = next((r for r in rows if str(r.get("lead_id")) == str(lead_id)), None)
+    current = lead.get("status") if lead else None
+    ok, msg = phase_c_state.apply_transition(lead_id, current, new_status, SHEET_NAME, CREDS_PATH)
+    return ok, msg
+
+# UI wrapper functions used by buttons (must return values matching outputs)
+def send_message(text: str) -> str:
+    if text and text.strip():
+        transcript_log.append(f"User: {text.strip()}")
+    return "\n".join(transcript_log)
+
+def mark_follow_up(lead_id: str):
+    if USE_SHEETS and SHEETS_AVAILABLE and os.path.exists(CREDS_PATH):
+        ok, msg = _update_status_live(lead_id, "FOLLOW_UP")
+        transcript_log.append(f"System: {msg}")
+        return get_leads("", ""), "\n".join(transcript_log)
+    # fallback to mock update
+    for l in mock_leads:
+        if str(l.get("lead_id")) == str(lead_id):
+            l["status"] = "FOLLOW_UP"
+            msg = f"System: (mock) Lead {lead_id} → FOLLOW_UP"
+            transcript_log.append(msg)
+            return get_leads("", ""), "\n".join(transcript_log)
+    return get_leads("", ""), "Lead not found."
+
+def mark_not_interested(lead_id: str):
+    if USE_SHEETS and SHEETS_AVAILABLE and os.path.exists(CREDS_PATH):
+        ok, msg = _update_status_live(lead_id, "NOT_INTERESTED")
+        transcript_log.append(f"System: {msg}")
+        return get_leads("", ""), "\n".join(transcript_log)
+    for l in mock_leads:
+        if str(l.get("lead_id")) == str(lead_id):
+            l["status"] = "NOT_INTERESTED"
+            msg = f"System: (mock) Lead {lead_id} → NOT_INTERESTED"
+            transcript_log.append(msg)
+            return get_leads("", ""), "\n".join(transcript_log)
+    return get_leads("", ""), "Lead not found."
+
+def mark_no_answer(lead_id: str):
+    if USE_SHEETS and SHEETS_AVAILABLE and os.path.exists(CREDS_PATH):
+        ok, msg = _update_status_live(lead_id, "NO_ANSWER")
+        transcript_log.append(f"System: {msg}")
+        return get_leads("", ""), "\n".join(transcript_log)
+    for l in mock_leads:
+        if str(l.get("lead_id")) == str(lead_id):
+            l["status"] = "NO_ANSWER"
+            msg = f"System: (mock) Lead {lead_id} → NO_ANSWER"
+            transcript_log.append(msg)
+            return get_leads("", ""), "\n".join(transcript_log)
+    return get_leads("", ""), "Lead not found."
+
+def take_next(agent: str = ""):
+    agent_arg = agent.strip() or None
+    if USE_SHEETS and SHEETS_AVAILABLE and os.path.exists(CREDS_PATH):
+        next_lead = phase_c_state.take_next_lead(SHEET_NAME, CREDS_PATH, agent_arg)
+        if next_lead:
+            transcript_log.append(f"System: Assigned lead {next_lead.get('lead_id')} to you (status set to CALLED).")
+            return get_leads("", ""), "\n".join(transcript_log)
+        else:
+            transcript_log.append("System: No NEW leads available.")
+            return get_leads("", ""), "\n".join(transcript_log)
+    # mock fallback
+    for l in mock_leads:
+        if (l.get("status") or "").upper() == "NEW" and (agent_arg is None or (l.get("agent") or "").strip().lower() == agent_arg.strip().lower()):
+            l["status"] = "CALLED"
+            transcript_log.append(f"System: (mock) Assigned lead {l.get('lead_id')} to you.")
+            return get_leads("", ""), "\n".join(transcript_log)
+    transcript_log.append("System: (mock) No NEW leads.")
+    return get_leads("", ""), "\n".join(transcript_log)
+
+# --- Gradio UI ---
+with gr.Blocks() as demo:
+    gr.Markdown("# 📞 AI Call Bot — Phase G (live)")
+    with gr.Tab("Lead Queue"):
+        with gr.Row():
+            agent_filter = gr.Textbox(label="Filter by Agent (optional)", placeholder="e.g. Sirjeel")
+            status_filter = gr.Dropdown(choices=["", "NEW", "CALLED", "NO_ANSWER", "NOT_INTERESTED", "FOLLOW_UP"], value="", label="Filter by Status")
+            btn_refresh = gr.Button("Refresh Leads")
+            btn_take = gr.Button("Take Next Lead")
+        output_queue = gr.Textbox(label="Leads (id | name | phone | agent | status)", interactive=False, lines=10, value=get_leads())
+        agent_for_take = gr.Textbox(label="Agent name for Take Next (optional)")
+        btn_refresh.click(fn=get_leads, inputs=[agent_filter, status_filter], outputs=[output_queue])
+        btn_take.click(fn=take_next, inputs=[agent_for_take], outputs=[output_queue, gr.Textbox(visible=False)])
+
+    with gr.Tab("Active Call"):
+        lead_id = gr.Textbox(label="Lead ID (type an ID from the queue)")
+        transcript = gr.Textbox(label="Transcript (system + user messages)", interactive=False, lines=15, value="\n".join(transcript_log))
+        msg = gr.Textbox(label="New Message")
+        btn_send = gr.Button("Send")
+        btn_send.click(fn=send_message, inputs=[msg], outputs=[transcript])
+
+        with gr.Row():
+            btn_follow = gr.Button("Follow Up")
+            btn_notint = gr.Button("Not Interested")
+            btn_noans = gr.Button("No Answer")
+        btn_follow.click(fn=mark_follow_up, inputs=[lead_id], outputs=[output_queue, transcript])
+        btn_notint.click(fn=mark_not_interested, inputs=[lead_id], outputs=[output_queue, transcript])
+        btn_noans.click(fn=mark_no_answer, inputs=[lead_id], outputs=[output_queue, transcript])
+
+    with gr.Tab("About / Next Steps"):
+        gr.Markdown("This UI will use Google Sheets (if configured). If you prefer to stay with mock data, set USE_SHEETS = False at the top of this file.")
+
+if __name__ == "__main__":
+    demo.launch(server_name="127.0.0.1", server_port=7860)
